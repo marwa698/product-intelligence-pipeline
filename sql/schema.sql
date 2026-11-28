@@ -69,3 +69,18 @@ CREATE TABLE IF NOT EXISTS etl_quality_log (
     details TEXT,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- Add to sql/schema.sql (Member 2). Run once on the warehouse DB.
+USE products_db;
+CREATE TABLE IF NOT EXISTS pipeline_run_log (
+    run_id        INT AUTO_INCREMENT PRIMARY KEY,
+    dag_run_id    VARCHAR(250),
+    start_time    DATETIME,
+    end_time      DATETIME,
+    duration_sec  INT,
+    status        VARCHAR(20),          -- success / failed
+    rows_scraped  INT,
+    rows_loaded   INT,
+    rows_rejected INT,
+    created_at    TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
