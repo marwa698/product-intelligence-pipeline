@@ -4,6 +4,7 @@ from datetime import datetime, timedelta
 
 from airflow import DAG
 from airflow.providers.standard.operators.python import PythonOperator
+from airflow.utils.trigger_rule import TriggerRule
 
 sys.path.append("/opt/airflow")  # so Airflow can find the scraper and etl folders
 
@@ -24,8 +25,10 @@ default_args = {
 
 
 def task_scrape(**context):
+    import os
     from scraper.scrape_products import main
-    path = main()  # must return the raw file path
+    limit = int(os.getenv("SCRAPE_LIMIT", "0")) or None
+    path = main(limit=limit)  # must return the raw file path
     context["ti"].xcom_push(key="raw_path", value=path)
 
 
@@ -81,9 +84,15 @@ def task_quality_check(**context):
         ti.xcom_pull(task_ids="clean", key="clean_path"),
         ti.xcom_pull(task_ids="clean", key="rejected_path"),
     )
-    from etl.run_log import write_run_log_from_task
-    write_run_log_from_task(ti, context["dag_run"], "success")
 
+     
+def task_log_run(**context):
+    from etl.run_log import write_run_log_from_task
+    ti = context["ti"]
+    rows_loaded = ti.xcom_pull(task_ids="load", key="rows_loaded")
+    quality_done = ti.xcom_pull(task_ids="clean", key="clean_path") is not None
+    status = "success" if (rows_loaded is not None and quality_done) else "failed"
+    write_run_log_from_task(ti, context["dag_run"], status)
 
 
 
@@ -105,5 +114,10 @@ with DAG(
     load = PythonOperator(task_id="load", python_callable=task_load)
     run_analysis = PythonOperator(task_id="run_analysis", python_callable=task_run_analysis)
     quality_check = PythonOperator(task_id="quality_check", python_callable=task_quality_check)
+    log_run = PythonOperator(
+        task_id="log_run",
+        python_callable=task_log_run,
+        trigger_rule=TriggerRule.ALL_DONE,
+    )
 
-    scrape >> validate >> clean >> dedup >> load >> run_analysis >> quality_check
+    scrape >> validate >> clean >> dedup >> load >> run_analysis >> quality_check >> log_run

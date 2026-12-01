@@ -57,3 +57,20 @@ GitHub Actions runs pytest on every Pull Request.
 
 ## Future Improvements
 Star schema, multiple sources, anomaly detection, live dashboard.
+
+## Screenshots
+
+### Airflow DAG graph
+![Airflow DAG graph](docs/screenshots/airflow_graph.png)
+
+### Task logs
+![Airflow logs](docs/screenshots/airflow_logs.png)
+
+### Automatic retry
+![Airflow retry](docs/screenshots/airflow_retry.png)
+
+### Telegram alert
+![Telegram alert](docs/screenshots/telegram_alert.jpeg)
+
+### CI passing
+![CI green](docs/screenshots/ci_green.png)
