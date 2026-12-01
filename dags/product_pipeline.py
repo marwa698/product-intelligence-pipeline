@@ -4,6 +4,7 @@ from datetime import datetime, timedelta
 
 from airflow import DAG
 from airflow.providers.standard.operators.python import PythonOperator
+from airflow.utils.trigger_rule import TriggerRule
 
 sys.path.append("/opt/airflow")  # so Airflow can find the scraper and etl folders
 
@@ -81,9 +82,15 @@ def task_quality_check(**context):
         ti.xcom_pull(task_ids="clean", key="clean_path"),
         ti.xcom_pull(task_ids="clean", key="rejected_path"),
     )
+def task_log_run(**context):
     from etl.run_log import write_run_log_from_task
-    write_run_log_from_task(ti, context["dag_run"], "success")
-
+    dag_run = context["dag_run"]
+    failed = [
+        t.task_id for t in dag_run.get_task_instances()
+        if t.task_id != "log_run" and t.state in ("failed", "upstream_failed")
+    ]
+    status = "failed" if failed else "success"
+    write_run_log_from_task(context["ti"], dag_run, status)
 
 
 
@@ -105,5 +112,10 @@ with DAG(
     load = PythonOperator(task_id="load", python_callable=task_load)
     run_analysis = PythonOperator(task_id="run_analysis", python_callable=task_run_analysis)
     quality_check = PythonOperator(task_id="quality_check", python_callable=task_quality_check)
+    log_run = PythonOperator(
+        task_id="log_run",
+        python_callable=task_log_run,
+        trigger_rule=TriggerRule.ALL_DONE,
+    )
 
-    scrape >> validate >> clean >> dedup >> load >> run_analysis >> quality_check
+    scrape >> validate >> clean >> dedup >> load >> run_analysis >> quality_check >> log_run
