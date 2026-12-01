@@ -25,8 +25,10 @@ default_args = {
 
 
 def task_scrape(**context):
+    import os
     from scraper.scrape_products import main
-    path = main()  # must return the raw file path
+    limit = int(os.getenv("SCRAPE_LIMIT", "0")) or None
+    path = main(limit=limit)  # must return the raw file path
     context["ti"].xcom_push(key="raw_path", value=path)
 
 
@@ -82,15 +84,15 @@ def task_quality_check(**context):
         ti.xcom_pull(task_ids="clean", key="clean_path"),
         ti.xcom_pull(task_ids="clean", key="rejected_path"),
     )
+
+     
 def task_log_run(**context):
     from etl.run_log import write_run_log_from_task
-    dag_run = context["dag_run"]
-    failed = [
-        t.task_id for t in dag_run.get_task_instances()
-        if t.task_id != "log_run" and t.state in ("failed", "upstream_failed")
-    ]
-    status = "failed" if failed else "success"
-    write_run_log_from_task(context["ti"], dag_run, status)
+    ti = context["ti"]
+    rows_loaded = ti.xcom_pull(task_ids="load", key="rows_loaded")
+    quality_done = ti.xcom_pull(task_ids="clean", key="clean_path") is not None
+    status = "success" if (rows_loaded is not None and quality_done) else "failed"
+    write_run_log_from_task(ti, context["dag_run"], status)
 
 
 
