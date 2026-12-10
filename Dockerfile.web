@@ -1,0 +1,10 @@
+# Image for the Streamlit dashboard and the FastAPI service (the code is mounted from the project
+# folder by docker-compose, so this image only holds the libraries + Chromium for browser-mode sources).
+FROM python:3.12-slim
+ENV PYTHONUNBUFFERED=1 PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers
+WORKDIR /app
+COPY requirements.txt /tmp/requirements.txt
+RUN pip install --no-cache-dir -r /tmp/requirements.txt \
+    && playwright install --with-deps chromium \
+    && chmod -R a+rX /opt/pw-browsers \
+    && rm -rf /var/lib/apt/lists/*

@@ -47,11 +47,11 @@
 x-airflow-common:
 
   &airflow-common
-  # In order to add custom dependencies or upgrade provider distributions you can use your extended image.
-  # Comment the image line, place your Dockerfile in the directory where you placed the docker-compose.yaml
-  # and uncomment the "build" line below, Then run `docker-compose build` to build the images.
-  image: ${AIRFLOW_IMAGE_NAME:-apache/airflow:3.3.2}
-  # build: .
+  # Custom image: the official Airflow image + the project libraries (see Dockerfile and
+  # requirements-airflow.txt). Libraries are installed ONCE when the image is built, not on every
+  # container start.  Build with:  docker compose build   (only again if the requirements change)
+  image: product-pipeline-airflow:1.0
+  build: .
   env_file:
     - ${ENV_FILE_PATH:-.env}
   environment:
@@ -62,7 +62,7 @@ x-airflow-common:
     AIRFLOW__CELERY__RESULT_BACKEND: db+postgresql+psycopg2://airflow:airflow@postgres/airflow
     AIRFLOW__CELERY__BROKER_URL: redis://:@redis:6379/0
     AIRFLOW__CORE__FERNET_KEY: ${FERNET_KEY}
-    AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: 'true'
+    AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: 'false'   # the DAG starts running on schedule by itself
     AIRFLOW__CORE__LOAD_EXAMPLES: 'false'
     AIRFLOW__CORE__EXECUTION_API_SERVER_URL: 'http://airflow-apiserver:8080/execution/'
     AIRFLOW__API_AUTH__JWT_SECRET: ${AIRFLOW__API_AUTH__JWT_SECRET:-airflow_jwt_secret}
@@ -72,8 +72,6 @@ x-airflow-common:
     # See https://airflow.apache.org/docs/apache-airflow/stable/administration-and-deployment/logging-monitoring/check-health.html#scheduler-health-check-server
     # yamllint enable rule:line-length
     AIRFLOW__SCHEDULER__ENABLE_HEALTH_CHECK: 'true'
-    # WARNING: Use _PIP_ADDITIONAL_REQUIREMENTS option ONLY for a quick checks
-    # for other purpose (development, test and especially production usage) build/extend Airflow image.
     DB_HOST: warehouse-db
     DB_PORT: "3306"
     DB_NAME: ${DB_NAME}
@@ -83,7 +81,7 @@ x-airflow-common:
     TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
     PRICE_ALERT_THRESHOLD: ${PRICE_ALERT_THRESHOLD:-20}
     SCRAPE_LIMIT: ${SCRAPE_LIMIT:-0}
-    _PIP_ADDITIONAL_REQUIREMENTS: "requests beautifulsoup4 lxml tenacity pandas rapidfuzz sqlalchemy pymysql cryptography python-dotenv"
+    PIPELINE_SCHEDULE: ${PIPELINE_SCHEDULE:-@daily}
     # The following line can be used to set a custom config file, stored in the local config folder
     AIRFLOW_CONFIG: '/opt/airflow/config/airflow.cfg'
   volumes:
@@ -114,17 +112,83 @@ services:
       MYSQL_USER: ${DB_USER}
       MYSQL_PASSWORD: ${DB_PASSWORD}
     ports:
-      - "3307:3306"
+      - "127.0.0.1:3307:3306"       # localhost only: never expose MySQL to the internet
     volumes:
       - warehouse-data:/var/lib/mysql
       - ./sql/schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
       - ./sql/views.sql:/docker-entrypoint-initdb.d/02_views.sql:ro
       - ./sql/seed_internal_catalog.sql:/docker-entrypoint-initdb.d/03_seed_internal_catalog.sql:ro
+      - ./sql/seed_sources.sql:/docker-entrypoint-initdb.d/04_seed_sources.sql:ro
     healthcheck:
       test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-p${DB_ROOT_PASSWORD}"]
       interval: 10s
       timeout: 5s
       retries: 10
+
+  # ---- Dashboard + REST API (the same stack runs on your laptop and on the Azure VM) ----------------
+  dashboard:
+    image: product-pipeline-web:1.0
+    build:
+      context: .
+      dockerfile: Dockerfile.web
+    container_name: dashboard
+    restart: unless-stopped
+    command: streamlit run dashboard/app.py --server.port 8501 --server.address 0.0.0.0 --server.headless true
+    env_file:
+      - ${ENV_FILE_PATH:-.env}
+    environment:
+      DB_HOST: warehouse-db
+      DB_PORT: "3306"
+    shm_size: "1gb"                 # Chromium, for "Test" / "Scrape now" on browser-mode sources
+    ports:
+      - "8501:8501"
+    volumes:
+      - ./dashboard:/app/dashboard
+      - ./etl:/app/etl
+      - ./scraper:/app/scraper
+      - ./data:/app/data
+    depends_on:
+      warehouse-db:
+        condition: service_healthy
+
+  api:
+    image: product-pipeline-web:1.0
+    container_name: api
+    restart: unless-stopped
+    # --root-path /api: the API is reached at  https://<domain>/api/docs  behind Caddy (profile "https")
+    command: uvicorn api.main:app --host 0.0.0.0 --port 8000 --root-path /api
+    env_file:
+      - ${ENV_FILE_PATH:-.env}
+    environment:
+      DB_HOST: warehouse-db
+      DB_PORT: "3306"
+    ports:
+      - "127.0.0.1:8000:8000"       # on the VM only; use https://<domain>/api/docs from outside
+    volumes:
+      - ./api:/app/api
+      - ./etl:/app/etl
+    depends_on:
+      warehouse-db:
+        condition: service_healthy
+
+  # ---- Optional: HTTPS with an automatic certificate (docker compose --profile https up -d) ---------
+  caddy:
+    image: caddy:2
+    profiles: ["https"]
+    container_name: caddy
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN:-localhost}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - dashboard
+      - api
 
   postgres:
     image: postgres:16
@@ -205,6 +269,7 @@ services:
   airflow-worker:
     <<: *airflow-common
     command: celery worker
+    shm_size: "1gb"                 # Chromium (Playwright) needs shared memory for browser-mode sources
     healthcheck:
       # yamllint disable rule:line-length
       test: ["CMD-SHELL", 'celery --app airflow.providers.celery.executors.celery_executor.app inspect ping -d "celery@$${HOSTNAME}" || celery --app airflow.executors.celery_executor.app inspect ping -d "celery@$${HOSTNAME}"']
@@ -372,3 +437,5 @@ services:
 volumes:
   postgres-db-volume:
   warehouse-data:
+  caddy-data:
+  caddy-config:

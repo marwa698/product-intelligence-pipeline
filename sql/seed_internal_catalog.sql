@@ -1,6 +1,6 @@
 -- =====================================================
 -- seed_internal_catalog.sql : company's internal catalogue
--- Owner: Member 2 (Jana Mohamed) - MySQL 8.0+
+-- Owner: Member 2 (Gany Mohamed) - MySQL 8.0+
 -- Names match the website exactly so the JOIN in Q5 works.
 -- =====================================================
 

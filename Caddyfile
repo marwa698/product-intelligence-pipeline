@@ -1,0 +1,11 @@
+# Optional HTTPS front door (docker compose --profile https up -d). DOMAIN comes from .env,
+# e.g. DOMAIN=myproject.duckdns.org . Caddy gets and renews the HTTPS certificate by itself.
+{$DOMAIN} {
+	encode gzip
+	handle_path /api/* {
+		reverse_proxy api:8000
+	}
+	handle {
+		reverse_proxy dashboard:8501
+	}
+}

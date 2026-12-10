@@ -9,6 +9,7 @@ Every check returns a tuple:  (check_name, status, details)   with status in PAS
     4. rating_range     rating between 1 and 5 (NULL is allowed)
     5. duplicates       no repeated product_url
     6. rejected_ratio   rejected rows: < 5% PASS, 5% to < 10% WARN, 10% or more FAIL
+    7. currency         ONE currency in the file; if EXPECTED_CURRENCY is set in .env (e.g. EGP) it must be that one
 
 Handoff function (name fixed by the Data Contract - do not rename):
     run_quality_checks(raw_path, clean_path, rejected_path) -> list of results
@@ -16,6 +17,7 @@ Handoff function (name fixed by the Data Contract - do not rename):
     -> tries to write the etl_quality_log table (MySQL); never crashes if the DB is not ready
     -> raises an Exception if ANY check is FAIL (so Airflow marks the task as failed)
 """
+import os
 from datetime import date
 from pathlib import Path
 
@@ -73,6 +75,17 @@ def check_rejected_ratio(clean_count, rejected_count):
             f"rejected={rejected_count}, total={total}, ratio={ratio:.2%}")
 
 
+def check_currency(df, expected=None):
+    """All prices of a source must be in ONE currency (and in EXPECTED_CURRENCY when it is set)."""
+    expected = (expected or "").strip().upper() or None
+    found = sorted(df["currency"].dropna().astype(str).str.upper().unique()) if "currency" in df.columns else []
+    if len(found) > 1:
+        return ("currency", "FAIL", f"mixed currencies: {', '.join(found)}")
+    if expected and found and found != [expected]:
+        return ("currency", "FAIL", f"currency {found[0]} but expected {expected}")
+    return ("currency", "PASS", f"currency={found[0] if found else 'n/a'}" + (f", expected={expected}" if expected else ""))
+
+
 # --------------------------------------------------------------------------- #
 # Helpers
 # --------------------------------------------------------------------------- #
@@ -84,16 +97,17 @@ def _read_csv_safe(path):
         return pd.DataFrame()
 
 
-def _write_log_file(results):
+def _write_log_file(results, tag=None):
     Path("logs").mkdir(parents=True, exist_ok=True)
-    log_path = f"logs/quality_{date.today().isoformat()}.log"
+    suffix = f"{tag}_" if tag else ""
+    log_path = f"logs/quality_{suffix}{date.today().isoformat()}.log"
     with open(log_path, "w", encoding="utf-8") as f:
         for name, status, details in results:
             f.write(f"{status}\t{name}\t{details}\n")
     return log_path
 
 
-def _write_log_table(results):
+def _write_log_table(results, source_id=None):
     """Writes to etl_quality_log (MySQL). If db.py / the table is not ready yet, only prints a message."""
     try:
         from sqlalchemy import text
@@ -102,9 +116,9 @@ def _write_log_table(results):
         with get_engine().begin() as conn:
             for name, status, details in results:
                 conn.execute(
-                    text("INSERT INTO etl_quality_log (run_date, check_name, status, details) "
-                         "VALUES (:d, :n, :s, :t)"),
-                    {"d": date.today(), "n": name, "s": status, "t": details},
+                    text("INSERT INTO etl_quality_log (run_date, check_name, status, details, source_id) "
+                         "VALUES (:d, :n, :s, :t, :sid)"),
+                    {"d": date.today(), "n": name, "s": status, "t": details, "sid": source_id},
                 )
     except Exception as e:
         print(f"Could not write quality results to DB: {e}")
@@ -113,7 +127,7 @@ def _write_log_table(results):
 # --------------------------------------------------------------------------- #
 # Handoff function (used by Member 5 / Airflow)
 # --------------------------------------------------------------------------- #
-def run_quality_checks(raw_path, clean_path, rejected_path):
+def run_quality_checks(raw_path, clean_path, rejected_path, source_id=None, tag=None):
     raw = pd.read_json(raw_path, dtype=False, convert_dates=False)
     clean_df = _read_csv_safe(clean_path)
     rejected = _read_csv_safe(rejected_path)
@@ -125,11 +139,12 @@ def run_quality_checks(raw_path, clean_path, rejected_path):
         check_rating_range(clean_df),
         check_no_duplicates(clean_df),
         check_rejected_ratio(len(clean_df), len(rejected)),
+        check_currency(clean_df, os.getenv("EXPECTED_CURRENCY")),
     ]
 
     # 1) log file   2) MySQL table   3) fail the pipeline if any FAIL
-    _write_log_file(results)
-    _write_log_table(results)
+    _write_log_file(results, tag)
+    _write_log_table(results, source_id)
 
     failed = [r for r in results if r[1] == "FAIL"]
     if failed:

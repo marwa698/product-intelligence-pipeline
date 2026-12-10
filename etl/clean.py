@@ -27,6 +27,9 @@ from pathlib import Path
 
 import pandas as pd
 
+from etl.price import CURRENCY_CODES, parse_price_number
+from etl.text import clean_text, normalize_product_name
+
 REQUIRED_COLUMNS = ["product_name", "category", "price", "rating",
                     "availability", "product_url", "scraped_at"]
 
@@ -37,6 +40,8 @@ OUTPUT_COLUMNS = ["product_name", "category", "price", "currency", "rating",
 RATING_MAP = {"One": 1, "Two": 2, "Three": 3, "Four": 4, "Five": 5}
 # "Â£" is what "£" looks like when the scraper forgot response.encoding = "utf-8".
 CURRENCY_MAP = {"£": "GBP", "Â£": "GBP", "$": "USD", "€": "EUR"}
+# 3-letter codes accepted when the price text has no symbol live in etl/price.py (shared with the scraper).
+CODE_PATTERN = r"\b(" + "|".join(CURRENCY_CODES) + r")\b"
 
 
 # --------------------------------------------------------------------------- #
@@ -67,11 +72,16 @@ def _clean_text(s):
     return s.mask(s == "", pd.NA)
 
 
+def _capitalise_word(word):
+    # keep acronyms and mixed-case words as they are: "TVs", "OLED", "iPhone"; "poetry" -> "Poetry"
+    return word if any(c.isupper() for c in word[1:]) else word.capitalize()
+
+
 def _title_case(text):
     # str.title() turns "Women's Fiction" into "Women'S Fiction", so capitalise word by word.
     if pd.isna(text):
         return text
-    return " ".join(w.capitalize() for w in str(text).split(" "))
+    return " ".join(_capitalise_word(w) for w in str(text).split(" "))
 
 
 def _clean_rating(s):
@@ -88,16 +98,21 @@ def clean(df):
     df = df.copy()
 
     # 2.1 spaces and letter case
-    df["product_name"] = _clean_text(df["product_name"])
-    df["category"] = _clean_text(df["category"]).map(_title_case)
+    # names: HTML entities (&lrm;), invisible direction marks and the screen size ("85 بوصة") are fixed in etl/text.py
+    df["product_name"] = _clean_text(df["product_name"].map(normalize_product_name))
+    df["category"] = _clean_text(df["category"].map(clean_text)).map(_title_case)
     df["product_url"] = _clean_text(df["product_url"])
 
     # 2.2 price "£51.77" -> 51.77 + currency "GBP"
     price_txt = df["price"].astype("string")
-    df["currency"] = price_txt.str.extract(r"(Â£|£|\$|€)")[0].map(CURRENCY_MAP)
-    # keep the minus sign so a negative price is caught instead of silently becoming positive
-    df["price"] = pd.to_numeric(price_txt.str.replace(r"[^\d.\-]", "", regex=True),
-                                errors="coerce").round(2)
+    symbol = price_txt.str.extract(r"(Â£|£|\$|€)")[0].map(CURRENCY_MAP)
+    code = price_txt.str.upper().str.extract(CODE_PATTERN)[0]
+    df["currency"] = symbol.astype("object").where(symbol.notna(), code.astype("object"))
+    # parse_price_number understands "1,200.50", "1.200,50", "1 200,50" and keeps the minus sign,
+    # so a negative price is caught instead of silently becoming positive.
+    df["price"] = pd.to_numeric(
+        pd.Series([parse_price_number(t, "auto", c) for t, c in zip(price_txt, df["currency"])],
+                  index=df.index, dtype="float64"), errors="coerce").round(2)
 
     # 2.3 rating
     df["rating"] = _clean_rating(df["rating"])
@@ -155,8 +170,12 @@ def validate_raw(raw_path):
     validate_columns(df)
 
 
-def run_cleaning(raw_path):
-    """Cleans the raw file and returns (clean_path, rejected_path)."""
+def run_cleaning(raw_path, tag=None):
+    """Cleans the raw file and returns (clean_path, rejected_path).
+
+    tag: optional source tag (e.g. "s3") so several sources can be cleaned on the same day
+    without overwriting each other's files. No tag = the original file names.
+    """
     raw = load_raw(raw_path)
     if len(raw) == 0:
         raise ValueError("Raw file is empty")
@@ -172,8 +191,9 @@ def run_cleaning(raw_path):
     today = date.today().isoformat()
     Path("data/processed").mkdir(parents=True, exist_ok=True)
     Path("data/rejected").mkdir(parents=True, exist_ok=True)
-    clean_path = f"data/processed/clean_{today}.csv"
-    rejected_path = f"data/rejected/rejected_{today}.csv"
+    suffix = f"{tag}_" if tag else ""
+    clean_path = f"data/processed/clean_{suffix}{today}.csv"
+    rejected_path = f"data/rejected/rejected_{suffix}{today}.csv"
     valid[OUTPUT_COLUMNS].to_csv(clean_path, index=False)
     rejected.to_csv(rejected_path, index=False)
 

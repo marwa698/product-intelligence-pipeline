@@ -10,6 +10,7 @@ CREATE OR REPLACE VIEW v_price_changes AS
 WITH ordered AS (
     SELECT p.product_id,
            p.product_name,
+           p.source_id,
            ph.snapshot_date,
            ph.price,
            LAG(ph.price) OVER (PARTITION BY ph.product_id ORDER BY ph.snapshot_date) AS old_price
@@ -22,7 +23,8 @@ SELECT product_id,
        old_price,
        price AS new_price,
        ROUND(price - old_price, 2) AS diff,
-       ROUND((price - old_price) / NULLIF(old_price, 0) * 100, 1) AS pct_change
+       ROUND((price - old_price) / NULLIF(old_price, 0) * 100, 1) AS pct_change,
+       source_id
 FROM ordered
 WHERE old_price IS NOT NULL
   AND price <> old_price;
@@ -37,7 +39,7 @@ first_snap AS (
     FROM price_history
     GROUP BY product_id
 )
-SELECT p.product_id, p.product_name, p.category, f.first_date AS first_seen
+SELECT p.product_id, p.product_name, p.category, f.first_date AS first_seen, p.source_id
 FROM first_snap f
 JOIN products p ON p.product_id = f.product_id
 CROSS JOIN latest l
@@ -56,7 +58,8 @@ SELECT p.product_id,
        p.product_name,
        p.category,
        prev.price AS last_known_price,
-       prev.snapshot_date AS last_seen_date
+       prev.snapshot_date AS last_seen_date,
+       p.source_id
 FROM dates d
 JOIN price_history prev ON prev.snapshot_date = d.previous
 JOIN products p ON p.product_id = prev.product_id
@@ -69,6 +72,7 @@ CREATE OR REPLACE VIEW v_category_changes AS
 WITH ordered AS (
     SELECT p.product_id,
            p.product_name,
+           p.source_id,
            ph.snapshot_date,
            ph.category,
            LAG(ph.category) OVER (PARTITION BY ph.product_id ORDER BY ph.snapshot_date) AS old_category
@@ -79,7 +83,8 @@ SELECT product_id,
        product_name,
        snapshot_date,
        old_category,
-       category AS new_category
+       category AS new_category,
+       source_id
 FROM ordered
 WHERE old_category IS NOT NULL
   AND old_category <> category;
