@@ -3,6 +3,7 @@ requests
 beautifulsoup4
 lxml
 tenacity
+playwright            # real browser for JavaScript / login websites (then: playwright install chromium)
 
 # Data processing
 pandas
@@ -15,12 +16,13 @@ cryptography
 python-dotenv
 
 # Dashboard
-streamlit
+streamlit>=1.50
 plotly
 
 # REST API
 fastapi
 uvicorn
+httpx          # needed by FastAPI's TestClient (API tests)
 
 # Testing
 pytest

@@ -33,9 +33,10 @@ def find_fuzzy_duplicates(df, threshold=90):
     return pd.DataFrame(pairs, columns=["name_1", "name_2", "similarity"])
 
 
-def save_possible_duplicates(df):
+def save_possible_duplicates(df, tag=None):
     pairs = find_fuzzy_duplicates(df)
-    pairs.to_csv(f"data/processed/possible_duplicates_{date.today()}.csv", index=False)
+    suffix = f"{tag}_" if tag else ""
+    pairs.to_csv(f"data/processed/possible_duplicates_{suffix}{date.today()}.csv", index=False)
 
 
 def compare_with_catalog(df, engine):
@@ -51,13 +52,14 @@ def compare_with_catalog(df, engine):
     return merged.drop(columns=["_key", "_merge"])
 
 
-def run_dedup(clean_path):
-    """Handoff function for Airflow. Returns the path of dedup_DATE.csv."""
+def run_dedup(clean_path, tag=None):
+    """Handoff function for Airflow. Returns the path of dedup_DATE.csv (dedup_TAG_DATE.csv with a tag)."""
+    suffix = f"{tag}_" if tag else ""
     df = pd.read_csv(clean_path, parse_dates=["scraped_at"])
     df = remove_exact_duplicates(df)
-    save_possible_duplicates(df)
+    save_possible_duplicates(df, tag)
     matched = compare_with_catalog(df, get_engine())
-    matched.to_csv(f"data/processed/catalog_match_{date.today()}.csv", index=False)
-    out = f"data/processed/dedup_{date.today()}.csv"
+    matched.to_csv(f"data/processed/catalog_match_{suffix}{date.today()}.csv", index=False)
+    out = f"data/processed/dedup_{suffix}{date.today()}.csv"
     df[STG_COLUMNS].to_csv(out, index=False)
     return out

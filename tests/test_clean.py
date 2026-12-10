@@ -14,7 +14,7 @@ BASE = "https://books.toscrape.com/catalogue/"
 @pytest.fixture(autouse=True)
 def no_database(monkeypatch):
     """The tests (and the CI) must run WITHOUT a database: never write to etl_quality_log here."""
-    monkeypatch.setattr(Q, "_write_log_table", lambda results: None)
+    monkeypatch.setattr(Q, "_write_log_table", lambda results, source_id=None: None)
 
 
 @pytest.fixture
@@ -183,3 +183,10 @@ def test_rejected_ratio_levels():
     assert Q.check_rejected_ratio(93, 7)[1] == "WARN"
     assert Q.check_rejected_ratio(80, 20)[1] == "FAIL"
     assert Q.check_rejected_ratio(90, 10)[1] == "FAIL"      # exactly 10% -> FAIL (guide: 10% or more)
+
+
+def test_three_letter_currency_code_is_accepted_but_unknown_words_are_not():
+    out = cleaned(raw(price="EGP 1,200.50"))
+    assert out.loc[0, "currency"] == "EGP" and out.loc[0, "price"] == 1200.50
+    valid, rejected = C.split_valid_rejected(cleaned(raw(price="NEW 50.00")))   # NEW is not a currency
+    assert len(valid) == 0 and len(rejected) == 1

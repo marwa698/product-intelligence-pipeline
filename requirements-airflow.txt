@@ -1,0 +1,15 @@
+# Libraries used by the DAG tasks inside the Airflow containers (scraper + etl).
+# The dashboard, API and tests are NOT run inside Airflow, so they are in requirements.txt only.
+requests
+beautifulsoup4
+lxml
+soupsieve
+tenacity
+pandas
+rapidfuzz
+sqlalchemy
+pymysql
+cryptography
+python-dotenv
+playwright
+azure-storage-blob

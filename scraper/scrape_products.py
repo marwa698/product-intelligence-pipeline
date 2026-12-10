@@ -77,8 +77,16 @@ def scrape_product(url):
 
 
 # ---------- البرنامج الرئيسي ----------
-def main(limit=None):
-    """بتسحب المنتجات وبترجّع مسار ملف الـ JSON (Airflow محتاجه)."""
+def main(limit=None, sample=None, tag=None):
+    """بتسحب المنتجات وبترجّع مسار ملف الـ JSON (Airflow محتاجه).
+
+    limit  : اسحبي عدد محدد بس (للتجربة). None أو 0 = كل المنتجات.
+    sample : True = احفظي في sample_products.json. الافتراضي: True لو فيه limit من الـ CLI.
+             الـ DAG بينادي main(limit=..., sample=False) فالملف دايمًا products_DATE.json.
+    """
+    limit = limit or None
+    if sample is None:
+        sample = bool(limit)
     setup_logging()
     RAW_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -107,7 +115,12 @@ def main(limit=None):
         time.sleep(DELAY)
 
     # 3) احفظي الناتج
-    name = "sample_products.json" if limit else f"products_{date.today().isoformat()}.json"
+    if sample:
+        name = "sample_products.json"
+    elif tag:                       # multi-source: one raw file per source
+        name = f"products_{tag}_{date.today().isoformat()}.json"
+    else:
+        name = f"products_{date.today().isoformat()}.json"
     path = RAW_DIR / name
     with open(path, "w", encoding="utf-8") as f:
         json.dump(products, f, ensure_ascii=False, indent=2)

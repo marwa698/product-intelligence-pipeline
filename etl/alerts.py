@@ -27,18 +27,31 @@ def send_alert(message: str) -> bool:
 
 
 def task_failure_alert(context):
-    """Airflow callback: runs after the last failed retry of a task."""
-    ti = context["task_instance"]
+    """Airflow callback: runs after the last failed retry of a task.
+    1) sends one Telegram alert, 2) records the failed run in pipeline_run_log."""
+    ti = context.get("task_instance") or context.get("ti")
     send_alert(
         f"Pipeline task failed\n"
         f"DAG: {ti.dag_id}\nTask: {ti.task_id}\n"
         f"Run: {context.get('run_id')}\nTries: {ti.try_number}"
     )
+    try:
+        from etl.run_log import write_run_log
+        write_run_log(ti, context["dag_run"], "failed", failed_task=ti.task_id)
+    except Exception as e:  # never let logging break the callback
+        log.error("Could not record failed run: %s", e)
+
+
+def _threshold(threshold=None):
+    """Price-alert threshold in percent. Accepts PRICE_ALERT_THRESHOLD or PRICE_ALERT_THRESHOLD_PCT."""
+    if threshold is not None:
+        return float(threshold)
+    return float(os.getenv("PRICE_ALERT_THRESHOLD") or os.getenv("PRICE_ALERT_THRESHOLD_PCT") or 20)
 
 
 def check_price_alerts(engine, threshold=None):
     """Send one alert with the biggest price changes in the latest snapshot."""
-    threshold = float(threshold or os.getenv("PRICE_ALERT_THRESHOLD", 20))
+    threshold = _threshold(threshold)
     sql = text("""
         SELECT product_name, old_price, new_price, pct_change
         FROM v_price_changes

@@ -76,3 +76,20 @@ def test_engine():
     with admin.begin() as conn:
         conn.execute(text(f"DROP DATABASE IF EXISTS `{test_db}`"))
     admin.dispose()
+
+
+@pytest.fixture()
+def seeded_engine(test_engine):
+    """Test database with the views and the two-day sample from sql/test_data.sql
+    (Book A price drop, Book C removed, Book D category change, Book E new)."""
+    assert_test_database(test_engine)
+    db = test_engine.url.database
+    with test_engine.begin() as conn:
+        for name in ("views.sql", "test_data.sql"):
+            sql = (ROOT / "sql" / name).read_text(encoding="utf-8")
+            for stmt in _statements(sql, db):
+                if stmt.upper().startswith("SELECT"):
+                    continue
+                conn.execute(text(stmt))
+    return test_engine
+
